@@ -67,6 +67,7 @@ class TelegramBotAPI
     {
         $url = $this->baseUrl . $method;
         $options = [];
+        $handles = [];
 
         try {
             if (!empty($files)) {
@@ -81,11 +82,13 @@ class TelegramBotAPI
                     if (!file_exists($filePath)) {
                         throw new Exception("File not found: {$filePath}");
                     }
+                    $handle = fopen($filePath, 'r');
                     $multipart[] = [
                         'name' => $key,
-                        'contents' => fopen($filePath, 'r'),
+                        'contents' => $handle,
                         'filename' => basename($filePath),
                     ];
+                    $handles[] = $handle;
                 }
                 $options['multipart'] = $multipart;
             } elseif ($httpMethod === 'GET') {
@@ -97,21 +100,27 @@ class TelegramBotAPI
             $response = $this->client->request($httpMethod, $url, $options);
             $body = json_decode($response->getBody()->getContents(), true);
 
+            if ($body === null) {
+                throw new Exception('Invalid JSON response');
+            }
+
             if (!$body['ok']) {
                 throw new Exception($body['description'] ?? 'Unknown error');
             }
 
-            return $body['result'];
+            $result = $body['result'];
         } catch (RequestException $e) {
             throw new Exception($e->getMessage());
         } finally {
             // Clean up file handles if any
-            foreach ($files as $filePath) {
-                if (is_resource($filePath)) {
-                    fclose($filePath);
+            foreach ($handles as $handle) {
+                if (is_resource($handle)) {
+                    fclose($handle);
                 }
             }
         }
+
+        return $result;
     }
 
     /**
