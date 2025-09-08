@@ -1,12 +1,16 @@
 import json
 import logging
+import asyncio
+import os
 from typing import Optional, Dict, Any, Callable
 import aiohttp
-from telegram import Update
+from dotenv import load_dotenv
+from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton, Message
 from telegram.ext import (
     ApplicationBuilder,
     CommandHandler,
     MessageHandler,
+    CallbackQueryHandler,
     filters,
     ContextTypes,
 )
@@ -41,12 +45,37 @@ class TelegramBotAPI:
     ) -> Dict[str, Any]:
         params = params or {}
         url = self.api_url + method
-        async with aiohttp.ClientSession() as session:
-            async with session.post(url, data=params) as resp:
-                result = await resp.json()
-                if not result.get("ok", False):
-                    logger.error(f"Telegram API call failed: {result}")
-                return result
+        max_retries = 3
+        for attempt in range(max_retries):
+            try:
+                async with aiohttp.ClientSession() as session:
+                    async with session.post(url, data=params) as resp:
+                        result = await resp.json()
+                        if not result.get("ok", False):
+                            if (
+                                result.get("error_code") == 429
+                                and "parameters" in result
+                                and "retry_after" in result["parameters"]
+                            ):
+                                retry_after = result["parameters"]["retry_after"]
+                                logger.warning(
+                                    f"Rate limit hit, retrying after {retry_after}s (attempt {attempt + 1}/{max_retries})"
+                                )
+                                await asyncio.sleep(retry_after)
+                                continue  # Retry
+                            else:
+                                logger.error(f"Telegram API call failed: {result}")
+                                raise Exception(
+                                    f"Telegram API error: {result.get('description', 'Unknown error')}"
+                                )
+                        return result
+            except Exception as e:
+                if attempt == max_retries - 1:
+                    raise
+                logger.error(f"Request failed on attempt {attempt + 1}: {e}")
+                await asyncio.sleep(1)  # Small delay before retry for other errors
+        # This should never be reached, but to satisfy type checker
+        return {}
 
     @Handler
     async def get_me(self) -> Dict[str, Any]:
@@ -1806,6 +1835,30 @@ class TelegramBotApp:
     def __init__(self, token: str):
         self.api = TelegramBotAPI(token)
         self.app = ApplicationBuilder().token(token).build()
+        self.app.add_handler(CommandHandler("start", self.start_handler))
+        self.app.add_handler(CallbackQueryHandler(self.callback_handler))
+        self.app.add_handler(CommandHandler("help", self.help_handler))
+        self.app.add_handler(CommandHandler("photo", self.photo_handler))
+        self.app.add_handler(CommandHandler("audio", self.audio_handler))
+        self.app.add_handler(CommandHandler("document", self.document_handler))
+        self.app.add_handler(CommandHandler("video", self.video_handler))
+        self.app.add_handler(CommandHandler("poll", self.poll_handler))
+        self.app.add_handler(CommandHandler("dice", self.dice_handler))
+        self.app.add_handler(CommandHandler("location", self.location_handler))
+        self.app.add_handler(CommandHandler("venue", self.venue_handler))
+        self.app.add_handler(CommandHandler("contact", self.contact_handler))
+        self.app.add_handler(CommandHandler("animation", self.animation_handler))
+        self.app.add_handler(CommandHandler("voice", self.voice_handler))
+        self.app.add_handler(CommandHandler("videonote", self.videonote_handler))
+        self.app.add_handler(CommandHandler("mediagroup", self.mediagroup_handler))
+        self.app.add_handler(CommandHandler("chataction", self.chataction_handler))
+        self.app.add_handler(CommandHandler("getchat", self.getchat_handler))
+        self.app.add_handler(CommandHandler("getme", self.getme_handler))
+        self.app.add_handler(CommandHandler("game", self.game_handler))
+        self.app.add_handler(CommandHandler("quiz", self.quiz_handler))
+        self.app.add_handler(CommandHandler("echo", self.echo_handler))
+        self.app.add_handler(CommandHandler("keyboard", self.keyboard_handler))
+        self.app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self.message_handler))
         self._register_handlers()
 
     def _register_handlers(self):
@@ -1823,7 +1876,7 @@ class TelegramBotApp:
                     )
 
     def _wrap(self, func: Callable):
-        async def handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+        async def handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             try:
                 result = await func()
                 if update.message:
@@ -1837,14 +1890,386 @@ class TelegramBotApp:
 
         return handler
 
+    async def start_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        welcome_text = (
+            "🎉 Welcome to the Telegram Bot! 🎉\n\n"
+            "😊 We're excited to have you here! 😊\n\n"
+            "🌟 Get ready for an amazing experience! 🌟\n\n"
+            "🚀 " + "🚀" * 10 + "\n"
+            "✨ " + "✨" * 20 + "\n"
+            "🎈 " + "🎈" * 15 + "\n"
+            "💫 " + "💫" * 10 + "\n"
+        )
+        keyboard = [
+            [
+                InlineKeyboardButton("🚀 Start Your Journey!", callback_data="start_button"),
+                InlineKeyboardButton("🔄 Help", callback_data="help_button")
+            ],
+            [
+                InlineKeyboardButton("� Photo", callback_data="photo_button"),
+                InlineKeyboardButton("🎵 Audio", callback_data="audio_button")
+            ],
+            [
+                InlineKeyboardButton("🎮 Game", callback_data="game_button"),
+                InlineKeyboardButton("🧠 Quiz", callback_data="quiz_button")
+            ],
+            [
+                InlineKeyboardButton("⌨️ Keyboard", callback_data="keyboard_button")
+            ]
+        ]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        if update.message:
+            await update.message.reply_text(welcome_text, reply_markup=reply_markup)
+
+    async def callback_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        query = update.callback_query
+        if query:
+            await query.answer()
+            if query.data == "start_button":
+                await query.edit_message_text(
+                    text="🎉 Great! You've started your journey! 🎉\n\n"
+                    "🌟 Let's explore what this bot can do! 🌟\n\n"
+                    "🚀 " + "🚀" * 10 + "\n"
+                    "✨ " + "✨" * 20
+                )
+            elif query.data == "help_button":
+                help_text = (
+                    "🤖 Bot Commands:\n\n"
+                    "/start - Welcome message\n"
+                    "/help - Show this help\n"
+                    "/photo - Send a test photo\n"
+                    "/audio - Send a test audio\n"
+                    "/document - Send a test document\n"
+                    "/video - Send a test video\n"
+                    "/poll - Send a test poll\n"
+                    "/dice - Roll a dice\n"
+                    "/location - Send a test location\n"
+                    "/venue - Send a test venue\n"
+                    "/contact - Send a test contact\n"
+                    "/animation - Send a test animation\n"
+                    "/voice - Send a test voice\n"
+                    "/videonote - Send a test video note\n"
+                    "/mediagroup - Send a media group\n"
+                    "/chataction - Send chat action\n"
+                    "/getchat - Get chat info\n"
+                    "/getme - Get bot info\n"
+                    "/game - Play a game\n"
+                    "/quiz - Take a quiz\n"
+                    "/echo <text> - Echo your text\n"
+                    "/keyboard - Show reply keyboard\n"
+                )
+                await query.edit_message_text(text=help_text)
+            elif query.data == "photo_button":
+                if query.message and isinstance(query.message, Message):
+                    fake_update = Update(update_id=0, message=query.message)
+                    await self.photo_handler(fake_update, context)
+            elif query.data == "audio_button":
+                if query.message and isinstance(query.message, Message):
+                    fake_update = Update(update_id=0, message=query.message)
+                    await self.audio_handler(fake_update, context)
+            elif query.data == "game_button":
+                if query.message and isinstance(query.message, Message):
+                    fake_update = Update(update_id=0, message=query.message)
+                    await self.game_handler(fake_update, context)
+            elif query.data == "quiz_button":
+                if query.message and isinstance(query.message, Message):
+                    fake_update = Update(update_id=0, message=query.message)
+                    await self.quiz_handler(fake_update, context)
+            elif query.data == "keyboard_button":
+                if query.message and isinstance(query.message, Message):
+                    fake_update = Update(update_id=0, message=query.message)
+                    await self.keyboard_handler(fake_update, context)
+
+    async def help_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        help_text = (
+            "🤖 Bot Commands:\n\n"
+            "/start - Welcome message\n"
+            "/help - Show this help\n"
+            "/photo - Send a test photo\n"
+            "/audio - Send a test audio\n"
+            "/document - Send a test document\n"
+            "/video - Send a test video\n"
+            "/poll - Send a test poll\n"
+            "/dice - Roll a dice\n"
+            "/location - Send a test location\n"
+            "/venue - Send a test venue\n"
+            "/contact - Send a test contact\n"
+            "/animation - Send a test animation\n"
+            "/voice - Send a test voice\n"
+            "/videonote - Send a test video note\n"
+            "/mediagroup - Send a media group\n"
+            "/chataction - Send chat action\n"
+            "/getchat - Get chat info\n"
+            "/getme - Get bot info\n"
+            "/game - Play a game\n"
+            "/quiz - Take a quiz\n"
+            "/echo <text> - Echo your text\n"
+            "/keyboard - Show reply keyboard\n"
+        )
+        if update.message:
+            await update.message.reply_text(help_text)
+
+    async def photo_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if update.message:
+            await self.api.send_photo(
+                chat_id=update.message.chat.id,
+                photo="https://via.placeholder.com/300",
+                caption="Test photo 📸",
+            )
+
+    async def audio_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if update.message:
+            await self.api.send_audio(
+                chat_id=update.message.chat.id,
+                audio="https://www2.cs.uic.edu/~i101/SoundFiles/StarWars3.wav",
+                caption="Test audio 🎵",
+            )
+
+    async def document_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if update.message:
+            await self.api.send_document(
+                chat_id=update.message.chat.id,
+                document="https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
+                caption="Test document 📄",
+            )
+
+    async def video_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if update.message:
+            await self.api.send_video(
+                chat_id=update.message.chat.id,
+                video="https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4",
+                caption="Test video 🎥",
+            )
+
+    async def poll_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if update.message:
+            await self.api.send_poll(
+                chat_id=update.message.chat.id,
+                question="What's your favorite color?",
+                options=["Red", "Blue", "Green", "Yellow"],
+            )
+
+    async def dice_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if update.message:
+            await self.api.send_dice(chat_id=update.message.chat.id)
+
+    async def location_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if update.message:
+            await self.api.send_location(
+                chat_id=update.message.chat.id, latitude=37.7749, longitude=-122.4194
+            )
+
+    async def venue_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if update.message:
+            await self.api.send_venue(
+                chat_id=update.message.chat.id,
+                latitude=37.7749,
+                longitude=-122.4194,
+                title="Golden Gate Park",
+                address="San Francisco, CA",
+            )
+
+    async def contact_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if update.message:
+            await self.api.send_contact(
+                chat_id=update.message.chat.id,
+                phone_number="+1234567890",
+                first_name="Test",
+                last_name="Contact",
+            )
+
+    async def animation_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if update.message:
+            await self.api.send_animation(
+                chat_id=update.message.chat.id,
+                animation="https://media.giphy.com/media/26BRuo6sLetdllPAQ/giphy.gif",
+                caption="Test animation 🎬",
+            )
+
+    async def voice_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if update.message:
+            await self.api.send_voice(
+                chat_id=update.message.chat.id,
+                voice="https://commondatastorage.googleapis.com/codeskulptor-assets/Epoq-Lepidoptera.ogg",
+                caption="Test voice 🎤",
+            )
+
+    async def videonote_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if update.message:
+            await self.api.send_video_note(
+                chat_id=update.message.chat.id,
+                video_note="https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+                length=30,
+            )
+
+    async def mediagroup_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if update.message:
+            media = [
+                {"type": "photo", "media": "https://via.placeholder.com/300", "caption": "Photo 1"},
+                {"type": "photo", "media": "https://via.placeholder.com/300", "caption": "Photo 2"},
+            ]
+            await self.api.send_media_group(chat_id=update.message.chat.id, media=media)
+
+    async def chataction_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if update.message:
+            await self.api.send_chat_action(
+                chat_id=update.message.chat.id, action="typing"
+            )
+            await asyncio.sleep(2)
+            await update.message.reply_text("Done typing! ⌨️")
+
+    async def getchat_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if update.message:
+            chat_info = await self.api.get_chat(chat_id=update.message.chat.id)
+            await update.message.reply_text(f"Chat info: {chat_info}")
+
+    async def getme_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if update.message:
+            bot_info = await self.api.get_me()
+            await update.message.reply_text(f"Bot info: {bot_info}")
+
+    async def game_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if update.message:
+            dice_result = await self.api.send_dice(chat_id=update.message.chat.id)
+            value = dice_result.get("result", {}).get("dice", {}).get("value", 1)
+            fortune = "Lucky!" if value > 3 else "Try again!"
+            await update.message.reply_text(f"You rolled a {value}! {fortune} 🎲")
+
+    async def quiz_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if update.message:
+            await self.api.send_poll(
+                chat_id=update.message.chat.id,
+                question="What is 2 + 2?",
+                options=["3", "4", "5", "6"],
+                correct_option_id=1,
+                type="quiz",
+            )
+
+    async def echo_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if update.message and update.message.text:
+            text = update.message.text
+            if text.startswith("/echo "):
+                echo_text = text[6:]
+                await update.message.reply_text(echo_text)
+
+    async def keyboard_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if update.message:
+            keyboard = [
+                [KeyboardButton("📸 Photo"), KeyboardButton("🎵 Audio")],
+                [KeyboardButton("📄 Document"), KeyboardButton("🎥 Video")],
+                [KeyboardButton("📊 Poll"), KeyboardButton("🎲 Dice")],
+                [KeyboardButton("📍 Location"), KeyboardButton("🏢 Venue")],
+                [KeyboardButton("📞 Contact"), KeyboardButton("🎬 Animation")],
+                [KeyboardButton("🎤 Voice"), KeyboardButton("📹 Video Note")],
+                [KeyboardButton("🖼️ Media Group"), KeyboardButton("⌨️ Chat Action")],
+                [KeyboardButton("ℹ️ Get Chat"), KeyboardButton("🤖 Get Me")],
+                [KeyboardButton("🎮 Game"), KeyboardButton("🧠 Quiz")],
+                [KeyboardButton("🔄 Help"), KeyboardButton("❌ Remove Keyboard")]
+            ]
+            reply_markup = ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=False)
+            await update.message.reply_text("Choose an option:", reply_markup=reply_markup)
+
+    async def message_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if update.message and update.message.text:
+            text = update.message.text
+            if text == "📸 Photo":
+                await self.photo_handler(update, context)
+            elif text == "🎵 Audio":
+                await self.audio_handler(update, context)
+            elif text == "📄 Document":
+                await self.document_handler(update, context)
+            elif text == "🎥 Video":
+                await self.video_handler(update, context)
+            elif text == "📊 Poll":
+                await self.poll_handler(update, context)
+            elif text == "🎲 Dice":
+                await self.dice_handler(update, context)
+            elif text == "📍 Location":
+                await self.location_handler(update, context)
+            elif text == "🏢 Venue":
+                await self.venue_handler(update, context)
+            elif text == "📞 Contact":
+                await self.contact_handler(update, context)
+            elif text == "🎬 Animation":
+                await self.animation_handler(update, context)
+            elif text == "🎤 Voice":
+                await self.voice_handler(update, context)
+            elif text == "📹 Video Note":
+                await self.videonote_handler(update, context)
+            elif text == "🖼️ Media Group":
+                await self.mediagroup_handler(update, context)
+            elif text == "⌨️ Chat Action":
+                await self.chataction_handler(update, context)
+            elif text == "ℹ️ Get Chat":
+                await self.getchat_handler(update, context)
+            elif text == "🤖 Get Me":
+                await self.getme_handler(update, context)
+            elif text == "🎮 Game":
+                await self.game_handler(update, context)
+            elif text == "🧠 Quiz":
+                await self.quiz_handler(update, context)
+            elif text == "🔄 Help":
+                await self.help_handler(update, context)
+            elif text == "❌ Remove Keyboard":
+                reply_markup = ReplyKeyboardMarkup([], resize_keyboard=True, one_time_keyboard=True)
+                await update.message.reply_text("Keyboard removed.", reply_markup=reply_markup)
+
     def run(self):
         self.app.run_polling()
 
 
 # Usage
 if __name__ == "__main__":
-    import os
+    load_dotenv()
 
-    TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "YOUR_TOKEN_HERE")
+    TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "Unset")
     bot = TelegramBotApp(TOKEN)
     bot.run()
