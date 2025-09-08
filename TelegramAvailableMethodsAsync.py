@@ -3617,7 +3617,7 @@ class TelegramBotApp:
                 await self.quiz_handler(update, context)
             elif text == "📊 Stats":
                 await self.stats_handler(update, context)
-            elif text == "�️ Weather":
+            elif text == "🌤️ Weather":
                 await self.weather_handler(update, context)
             elif text == "📰 News":
                 await self.news_handler(update, context)
@@ -3647,7 +3647,7 @@ class TelegramBotApp:
                 await self.password_handler(update, context)
             elif text == "📱 QR":
                 await self.qr_handler(update, context)
-            elif text == "� Define":
+            elif text == "🔍 Define":
                 await self.define_handler(update, context)
             elif text == "🧮 Solve":
                 await self.solve_handler(update, context)
