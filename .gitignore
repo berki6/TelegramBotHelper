@@ -34,5 +34,6 @@ env/
 *.code-workspace
 *.suo
 *.ntvs*
+.devdbrc
 vendor/
 node_modules/
