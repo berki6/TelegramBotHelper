@@ -4,6 +4,9 @@ import asyncio
 import random
 import os
 import sqlite3
+import sys
+import subprocess
+import signal
 from typing import Optional, Dict, Any, Callable
 import aiohttp
 from dotenv import load_dotenv
@@ -1895,6 +1898,7 @@ class TelegramBotApp:
         self.app.add_handler(CommandHandler("admin", self.admin_handler))
         self.app.add_handler(CommandHandler("broadcast", self.broadcast_handler))
         self.app.add_handler(CommandHandler("setcommands", self.setcommands_handler))
+        self.app.add_handler(CommandHandler("restart", self.restart_handler))
         self.app.add_handler(CommandHandler("editmessage", self.editmessage_handler))
         self.app.add_handler(
             CommandHandler("deletemessage", self.deletemessage_handler)
@@ -2784,10 +2788,12 @@ class TelegramBotApp:
             admin_ids = self.get_admin_ids()
             if update.effective_user.id in admin_ids:
                 await update.message.reply_text(
-                    "Admin commands:\n/broadcast <message> - Send message to all users\n/setcommands - Set bot commands"
+                    "Admin commands:\n/broadcast <message> - Send message to all users\n/setcommands - Set bot commands\n/restart - Restart the bot"
                 )
             else:
-                await update.message.reply_text(f"You are not an admin. Your ID: {update.effective_user.id}")
+                await update.message.reply_text(
+                    f"You are not an admin. Your ID: {update.effective_user.id}"
+                )
 
     async def broadcast_handler(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
@@ -2817,7 +2823,9 @@ class TelegramBotApp:
                     f"Broadcasted to {len(users)} users: {message}"
                 )
             else:
-                await update.message.reply_text(f"You are not an admin. Your ID: {update.effective_user.id}")
+                await update.message.reply_text(
+                    f"You are not an admin. Your ID: {update.effective_user.id}"
+                )
 
     async def setcommands_handler(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
@@ -2878,6 +2886,10 @@ class TelegramBotApp:
                     {"command": "admin", "description": "Admin commands"},
                     {"command": "broadcast", "description": "Broadcast message"},
                     {"command": "setcommands", "description": "Set bot commands"},
+                    {
+                        "command": "restart",
+                        "description": "Restart the bot (admin only)",
+                    },
                     {"command": "editmessage", "description": "Edit message demo"},
                     {"command": "deletemessage", "description": "Delete message demo"},
                     {"command": "echo", "description": "Echo text"},
@@ -2886,7 +2898,87 @@ class TelegramBotApp:
                 await self.api.set_my_commands(commands=commands)
                 await update.message.reply_text("Commands set! ✅")
             else:
-                await update.message.reply_text(f"You are not an admin. Your ID: {update.effective_user.id} ❌")
+                await update.message.reply_text(
+                    f"You are not an admin. Your ID: {update.effective_user.id} ❌"
+                )
+
+    async def restart_handler(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if update.message and update.effective_user:
+            admin_ids = self.get_admin_ids()
+            if update.effective_user.id in admin_ids:
+                await update.message.reply_text(
+                    "🔄 Restarting bot... Please wait a moment."
+                )
+                logger.info(
+                    f"Bot restart initiated by admin {update.effective_user.id}"
+                )
+
+                # Send restart confirmation
+                try:
+                    await update.message.reply_text(
+                        "✅ Bot is restarting... Check back in a few seconds!"
+                    )
+                except:
+                    pass  # Message might not send if bot is shutting down
+
+                # Small delay to ensure message is sent
+                await asyncio.sleep(1)
+
+                # Close database connection
+                if hasattr(self, "conn"):
+                    self.conn.close()
+
+                # Stop the application gracefully
+                try:
+                    await self.app.stop()
+                    await self.app.shutdown()
+                except Exception as e:
+                    logger.error(f"Error stopping application: {e}")
+
+                # Cancel all pending tasks to prevent "Task was destroyed but it is pending" error
+                try:
+                    loop = asyncio.get_running_loop()
+                    current_task = asyncio.current_task(loop)
+                    pending_tasks = [
+                        t
+                        for t in asyncio.all_tasks(loop)
+                        if t != current_task and not t.done()
+                    ]
+                    for task in pending_tasks:
+                        task.cancel()
+                    # Don't wait for cancellation, just proceed to exit
+                except Exception as e:
+                    logger.error(f"Error cancelling tasks: {e}")
+
+                # Wait a bit for cleanup
+                await asyncio.sleep(0.1)
+
+                # Force restart by creating a subprocess that will replace this one
+                try:
+                    import subprocess
+                    import signal
+                    import os
+
+                    # Get the current Python executable and script path
+                    python_exe = sys.executable
+                    script_path = sys.argv[0]
+
+                    # Start a new process
+                    subprocess.Popen([python_exe, script_path], start_new_session=True)
+
+                    # Terminate this process forcefully but cleanly
+                    os._exit(0)
+
+                except Exception as e:
+                    logger.error(f"Failed to restart bot: {e}")
+                    # If restart fails, at least exit gracefully
+                    os._exit(1)
+            else:
+                await update.message.reply_text(
+                    f"You are not an admin. Your ID: {update.effective_user.id} ❌"
+                )
 
     async def editmessage_handler(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
@@ -3553,21 +3645,73 @@ class TelegramBotApp:
     ) -> None:
         if update.message:
             keyboard = [
-                [KeyboardButton("📸 Photo"), KeyboardButton("🎵 Audio"), KeyboardButton("🎮 Game")],
-                [KeyboardButton("📄 Document"), KeyboardButton("🎥 Video"), KeyboardButton("📊 Poll")],
-                [KeyboardButton("📍 Location"), KeyboardButton("🏢 Venue"), KeyboardButton("📞 Contact")],
-                [KeyboardButton("🎬 Animation"), KeyboardButton("🎤 Voice"), KeyboardButton("📹 Video Note")],
-                [KeyboardButton("🎥 Media Group"), KeyboardButton("⌨️ Chat Action"), KeyboardButton("ℹ️ Get Chat")],
-                [KeyboardButton("🤖 Get Me"), KeyboardButton("🧠 Quiz"), KeyboardButton("📊 Stats")],
-                [KeyboardButton("🌤️ Weather"), KeyboardButton("📰 News"), KeyboardButton("💱 Convert")],
-                [KeyboardButton("⏰ Remind"), KeyboardButton("📝 Todo"), KeyboardButton("🧮 Calc")],
-                [KeyboardButton("🌐 Translate"), KeyboardButton("😂 Joke"), KeyboardButton("💭 Quote")],
-                [KeyboardButton("🤓 Fact"), KeyboardButton("🚀 Motivate"), KeyboardButton("🕐 Timezone")],
-                [KeyboardButton("🔄 Unit"), KeyboardButton("🔐 Password"), KeyboardButton("📱 QR")],
-                [KeyboardButton("📖 Define"), KeyboardButton("🧮 Solve"), KeyboardButton("💾 Snippet")],
-                [KeyboardButton("📅 Event"), KeyboardButton("🎯 Habit"), KeyboardButton("🔄 Help")],
+                [
+                    KeyboardButton("📸 Photo"),
+                    KeyboardButton("🎵 Audio"),
+                    KeyboardButton("🎮 Game"),
+                ],
+                [
+                    KeyboardButton("📄 Document"),
+                    KeyboardButton("🎥 Video"),
+                    KeyboardButton("📊 Poll"),
+                ],
+                [
+                    KeyboardButton("📍 Location"),
+                    KeyboardButton("🏢 Venue"),
+                    KeyboardButton("📞 Contact"),
+                ],
+                [
+                    KeyboardButton("🎬 Animation"),
+                    KeyboardButton("🎤 Voice"),
+                    KeyboardButton("📹 Video Note"),
+                ],
+                [
+                    KeyboardButton("🎥 Media Group"),
+                    KeyboardButton("⌨️ Chat Action"),
+                    KeyboardButton("ℹ️ Get Chat"),
+                ],
+                [
+                    KeyboardButton("🤖 Get Me"),
+                    KeyboardButton("🧠 Quiz"),
+                    KeyboardButton("📊 Stats"),
+                ],
+                [
+                    KeyboardButton("🌤️ Weather"),
+                    KeyboardButton("📰 News"),
+                    KeyboardButton("💱 Convert"),
+                ],
+                [
+                    KeyboardButton("⏰ Remind"),
+                    KeyboardButton("📝 Todo"),
+                    KeyboardButton("🧮 Calc"),
+                ],
+                [
+                    KeyboardButton("🌐 Translate"),
+                    KeyboardButton("😂 Joke"),
+                    KeyboardButton("💭 Quote"),
+                ],
+                [
+                    KeyboardButton("🤓 Fact"),
+                    KeyboardButton("🚀 Motivate"),
+                    KeyboardButton("🕐 Timezone"),
+                ],
+                [
+                    KeyboardButton("🔄 Unit"),
+                    KeyboardButton("🔐 Password"),
+                    KeyboardButton("📱 QR"),
+                ],
+                [
+                    KeyboardButton("📖 Define"),
+                    KeyboardButton("🧮 Solve"),
+                    KeyboardButton("💾 Snippet"),
+                ],
+                [
+                    KeyboardButton("📅 Event"),
+                    KeyboardButton("🎯 Habit"),
+                    KeyboardButton("🔄 Help"),
+                ],
                 [KeyboardButton("✏️ Edit Message"), KeyboardButton("🗑️ Delete Message")],
-                [KeyboardButton("❌ Remove Keyboard")]
+                [KeyboardButton("❌ Remove Keyboard")],
             ]
             reply_markup = ReplyKeyboardMarkup(
                 keyboard, resize_keyboard=True, one_time_keyboard=False
@@ -3680,5 +3824,47 @@ if __name__ == "__main__":
     load_dotenv()
 
     TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "Unset")
+    if TOKEN == "Unset":
+        print("Error: TELEGRAM_BOT_TOKEN not found in environment variables")
+        sys.exit(1)
+
     bot = TelegramBotApp(TOKEN)
-    bot.run()
+
+    try:
+        print("🤖 Bot started successfully! Press Ctrl+C to stop.")
+        bot.run()
+    except KeyboardInterrupt:
+        print("\n🛑 Bot stopped by user (Ctrl+C)")
+        # Ensure database connection is closed
+        if hasattr(bot, "conn"):
+            bot.conn.close()
+            print("💾 Database connection closed")
+
+        # Cancel all pending tasks to prevent "Task was destroyed but it is pending" error
+        try:
+            import asyncio
+
+            loop = asyncio.get_event_loop()
+            current_task = asyncio.current_task(loop)
+            pending_tasks = [
+                t for t in asyncio.all_tasks(loop) if t != current_task and not t.done()
+            ]
+            for task in pending_tasks:
+                task.cancel()
+        except Exception as e:
+            print(f"Warning: Error cancelling tasks: {e}")
+
+        # Give it a moment for cleanup
+        import time
+
+        time.sleep(0.1)
+
+        print("👋 Bot shutdown complete")
+        sys.exit(0)
+    except Exception as e:
+        print(f"❌ Bot crashed with error: {e}")
+        # Ensure database connection is closed
+        if hasattr(bot, "conn"):
+            bot.conn.close()
+            print("💾 Database connection closed")
+        sys.exit(1)
